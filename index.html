@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="en-GB"><head><meta charset="utf-8">
+<title>Medication tracker</title>
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#1F4E8C">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon.svg">
+<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<script src="https://alcdn.msauth.net/browser/2.38.3/js/msal-browser.min.js"></script>
+<style>
+:root{--blue:#1F4E8C;--navy:#12294A;--mid:#3B7BC4;--sky:#A9C7EA;--pale:#E9ECF0;--suz:#F3F3F3;--slate:#4A5565;--amber:#D98E2B}
+*{box-sizing:border-box}
+body{margin:0;background:var(--suz);color:var(--navy);font:400 16px/1.5 Inter,Arial,sans-serif;padding-bottom:env(safe-area-inset-bottom)}
+header{background:var(--blue);color:#fff;padding:calc(12px + env(safe-area-inset-top)) 16px 12px;display:flex;align-items:center;gap:12px}
+header h1{font:700 28px/1 'Cormorant Garamond',Georgia,serif;margin:0;flex:1}
+.logo{width:48px;height:48px;border-radius:10px;display:block}
+.big{width:160px;height:160px;border-radius:24px;margin:24px auto}
+main{max-width:640px;margin:0 auto;padding:16px}
+h2{font:700 30px/1.1 'Cormorant Garamond',Georgia,serif;color:var(--blue);margin:8px 0 16px}
+h3{font:600 18px/1.3 Inter,Arial,sans-serif;margin:0}
+button{font:600 15px Inter,Arial,sans-serif;min-height:44px;border:0;border-radius:10px;padding:0 16px;background:var(--blue);color:#fff;cursor:pointer}
+button.sec{background:var(--pale);color:var(--navy);border:1px solid var(--sky)}
+button.ghost{background:transparent;color:#fff;border:1px solid var(--sky)}
+button.link{background:none;color:var(--blue);text-decoration:underline;padding:0 8px}
+button.take{width:100%;min-height:52px;font-size:17px}
+.chips{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:16px}
+.chip.on{background:var(--navy);color:#fff;border-color:var(--navy)}
+.card{background:#fff;border:1px solid var(--pale);border-radius:14px;padding:16px;margin-bottom:16px}
+input{font:inherit;min-height:44px;border:1px solid var(--sky);border-radius:10px;padding:0 12px;width:100%;background:#fff;color:var(--navy)}
+label{display:block;font:600 12px Inter,Arial,sans-serif;letter-spacing:.1em;text-transform:uppercase;color:var(--blue);margin:12px 0 4px}
+.status{font-weight:600;margin:8px 0 12px}
+.status.od{background:var(--amber);color:var(--navy);padding:6px 10px;border-radius:8px}
+.muted{color:var(--slate);font-size:14px}
+.row{display:flex;gap:8px;align-items:center}
+details{margin-top:12px;border-top:1px solid var(--pale);padding-top:8px}
+summary{font-weight:600;color:var(--blue);min-height:44px;display:flex;align-items:center;cursor:pointer}
+ul{list-style:none;margin:0;padding:0}li{display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid var(--pale);min-height:44px}
+.toast{position:fixed;left:12px;right:12px;bottom:calc(12px + env(safe-area-inset-bottom));background:var(--navy);color:#fff;padding:12px 16px;border-radius:12px;z-index:9}
+.center{text-align:center}
+</style></head><body>
+<header><span id="lg"></span><h1>Medication tracker</h1><span id="so"></span></header>
+<main id="app"></main><div id="ts" class="toast" hidden></div>
+<script>
+/* ===== SET THESE TWO BEFORE HOSTING ===== */
+const CFG={clientId:'7d6a50e2-9273-486e-8dfe-25989c50efe1',tenant:'5456d119-e57a-465a-8f3f-19f7432f2bec',file:'MedicationTracker/data.json'};
+/* Use the same Entra app registration as the food stock app if you like: add this site's URL as a SPA redirect URI
+   and add delegated permissions Calendars.ReadWrite and Files.ReadWrite. Use your tenant ID instead of 'common' to lock sign-in to Engledew only. */
+const SCOPES=['User.Read','Calendars.ReadWrite','Files.ReadWrite'];
+const LOGO='<svg class="logo" viewBox="0 0 512 512" role="img" aria-label="Engledew medication tracker logo: monogram E with a capsule"><rect width="512" height="512" fill="#F3F3F3"/><circle cx="256" cy="206" r="128" fill="none" stroke="#1F4E8C" stroke-width="5"/><circle cx="256" cy="206" r="116" fill="none" stroke="#1F4E8C" stroke-width="2"/><text x="256" y="262" text-anchor="middle" font-family="Cormorant Garamond,Georgia,serif" font-weight="700" font-size="170" fill="#1F4E8C">E</text><g transform="translate(256 424) rotate(-22)"><rect x="-84" y="-27" width="168" height="54" rx="27" fill="#A9C7EA"/><path d="M0-27H57a27 27 0 0 1 0 54H0Z" fill="#3B7BC4"/><rect x="-2" y="-27" width="4" height="54" fill="#D98E2B"/></g></svg>';
+const $=s=>document.querySelector(s);
+const h=(t,a={},...k)=>{const e=document.createElement(t);for(const[x,v]of Object.entries(a)){if(x==='on')for(const[n,f]of Object.entries(v))e.addEventListener(n,f);else if(x==='class')e.className=v;else e.setAttribute(x,v)}for(const c of k.flat())if(c!=null)e.append(c);return e};
+let pca,acct,S={people:[],meds:[],sel:null},ui={},tt;
+const uid=()=>Math.random().toString(36).slice(2,10);
+const toast=m=>{const t=$('#ts');t.textContent=m;t.hidden=false;clearTimeout(tt);tt=setTimeout(()=>t.hidden=true,4000)};
+const fmt=t=>new Date(t).toLocaleString('en-GB',{weekday:'short',day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'});
+const dur=n=>n<60?n+' min':Math.floor(n/60)+' h '+(n%60)+' min';
+const localIso=ms=>new Date(ms-new Date(ms).getTimezoneOffset()*6e4).toISOString().slice(0,16);
+const nextDue=m=>m.log.length?Math.max(...m.log)+m.every*36e5:null;
+const pname=id=>(S.people.find(p=>p.id===id)||{}).name||'';
+const parseRem=s=>[...new Set(s.split(/[,\s]+/).map(Number).filter(n=>isFinite(n)&&n>=0&&s.trim()!==''))].sort((a,b)=>b-a);
+
+async function token(){const r={scopes:SCOPES,account:acct};try{return(await pca.acquireTokenSilent(r)).accessToken}catch(e){await pca.acquireTokenRedirect(r)}}
+async function g(path,o={}){const t=await token();const r=await fetch('https://graph.microsoft.com/v1.0'+path,{...o,headers:{Authorization:'Bearer '+t,...(o.headers||{})}});if(!r.ok&&r.status!==404)throw new Error('Graph '+r.status);return r}
+async function load(){const r=await g('/me/drive/root:/'+CFG.file+':/content');if(r.status===404)return;const d=await r.json();S.people=d.people||[];S.meds=d.meds||[]}
+async function persist(){try{await g('/me/drive/root:/'+CFG.file+':/content',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({people:S.people,meds:S.meds})})}catch(e){toast('Could not save. Check your connection.')}}
+
+/* Outlook: one calendar event per reminder, each firing its own alert, so reminders are fully customisable */
+async function clearEv(m){for(const id of m.ev||[])try{await g('/me/events/'+id,{method:'DELETE'})}catch(e){}m.ev=[]}
+async function sync(m){
+  await clearEv(m);const due=nextDue(m);if(!due)return;
+  for(const r of m.rem){const s=new Date(due-r*6e4);if(s<=Date.now())continue;const e=new Date(+s+(r?5:15)*6e4);
+    const body={subject:r?m.name+': due in '+r+' min':m.name+': dose due now',body:{contentType:'text',content:(pname(m.pid)+' '+(m.dose||'')).trim()},start:{dateTime:s.toISOString().slice(0,19),timeZone:'UTC'},end:{dateTime:e.toISOString().slice(0,19),timeZone:'UTC'},isReminderOn:true,reminderMinutesBeforeStart:0,showAs:'free',categories:['Medication']};
+    const x=await g('/me/events',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});m.ev.push((await x.json()).id)}}
+async function resync(m,msg){try{await sync(m);await persist();toast(msg||'Outlook reminders updated')}catch(e){toast('Saved, but Outlook reminders failed')}render()}
+async function take(m,t){if(!isFinite(t))return;m.log.push(t);await persist();render();await resync(m,'Dose logged. Outlook reminders set.')}
+async function delLog(m,t){m.log.splice(m.log.indexOf(t),1);await persist();render();await resync(m)}
+
+function stat(m){const d=nextDue(m);if(!d)return['No doses logged yet. Log the first dose to start reminders.',''];const n=Math.round((d-Date.now())/6e4);return n>=0?['Next dose '+fmt(d)+' (in '+dur(n)+')','']:['Overdue by '+dur(-n)+'. Was due '+fmt(d),'od']}
+function refresh(){document.querySelectorAll('[data-st]').forEach(el=>{const m=S.meds.find(x=>x.id===el.dataset.st);if(m){const[t,c]=stat(m);el.textContent=t;el.className='status '+c}})}
+
+function card(m){
+  const when=h('input',{type:'datetime-local',value:localIso(Date.now())});
+  const rem=h('input',{value:m.rem.join(', '),inputmode:'numeric'});
+  const last=m.log.length?'Last taken '+fmt(Math.max(...m.log)):'';
+  const hist=[...m.log].sort((a,b)=>b-a).slice(0,m.all?999:6);
+  const [t,c]=stat(m);
+  return h('div',{class:'card'},
+    h('h3',{},m.name+(m.dose?' · '+m.dose:'')),
+    h('div',{class:'muted'},'Every '+m.every+' h · reminders '+m.rem.map(r=>r?r+' min before':'when due').join(', ')),
+    h('div',{class:'status '+c,'data-st':m.id},t),
+    h('div',{class:'muted'},last),h('p'),
+    h('button',{class:'take',on:{click:()=>take(m,Date.now())}},'Taken now'),
+    h('details',{},h('summary',{},'Log a different time'),h('label',{},'Time taken'),when,h('p'),h('button',{class:'sec',on:{click:()=>take(m,new Date(when.value).getTime())}},'Log this time')),
+    h('details',{},h('summary',{},'History ('+m.log.length+')'),h('ul',{},hist.map(x=>h('li',{},fmt(x),h('button',{class:'link',on:{click:()=>delLog(m,x)}},'Remove')))),
+      m.log.length>6&&!m.all?h('button',{class:'link',on:{click:()=>{m.all=true;render()}}},'Show all'):null),
+    h('details',{},h('summary',{},'Reminders and settings'),h('label',{},'Minutes before due (0 = when due)'),rem,h('p',{class:'muted'},'Example: 30, 15, 0'),
+      h('div',{class:'row'},h('button',{on:{click:async()=>{const r=parseRem(rem.value);if(!r.length)return toast('Enter at least one reminder, e.g. 15, 0');m.rem=r;await persist();render();await resync(m)}}},'Save reminders'),
+      h('button',{class:'sec',on:{click:()=>resync(m)}},'Resync Outlook')),
+      h('p'),h('button',{class:'link',on:{click:async()=>{if(confirm('Delete '+m.name+' and its history?')){await clearEv(m);S.meds=S.meds.filter(x=>x!==m);await persist();render()}}}},'Delete medication')))}
+
+function render(){
+  const a=$('#app');a.replaceChildren();
+  if(!S.sel||!S.people.find(p=>p.id===S.sel))S.sel=S.people[0]?S.people[0].id:null;
+  a.append(h('div',{class:'chips'},S.people.map(p=>h('button',{class:'chip sec'+(p.id===S.sel?' on':''),on:{click:()=>{S.sel=p.id;render()}}},p.name)),h('button',{on:{click:()=>{ui.pf=!ui.pf;render()}}},'+ Person')));
+  if(ui.pf||!S.people.length){const i=h('input',{placeholder:'Name',autocomplete:'off'});
+    a.append(h('div',{class:'card'},h('label',{},'New person'),i,h('p'),h('button',{on:{click:async()=>{const n=i.value.trim();if(!n)return;const p={id:uid(),name:n};S.people.push(p);S.sel=p.id;ui.pf=false;await persist();render()}}},'Add person')))}
+  const p=S.people.find(x=>x.id===S.sel);if(!p)return;
+  a.append(h('h2',{},p.name));
+  S.meds.filter(m=>m.pid===p.id).forEach(m=>a.append(card(m)));
+  if(ui.mf){const f={n:h('input',{placeholder:'e.g. Paracetamol'}),d:h('input',{placeholder:'e.g. 500 mg, 2 tablets'}),e:h('input',{type:'number',value:'8',min:'0.5',step:'0.5'}),r:h('input',{value:'15, 0',inputmode:'numeric'})};
+    a.append(h('div',{class:'card'},h('label',{},'Medication'),f.n,h('label',{},'Dose'),f.d,h('label',{},'Every (hours)'),f.e,h('label',{},'Reminders: minutes before due (0 = when due)'),f.r,h('p'),
+      h('button',{on:{click:async()=>{const n=f.n.value.trim(),e=parseFloat(f.e.value),r=parseRem(f.r.value);if(!n||!(e>0)||!r.length)return toast('Check name, hours and reminders');S.meds.push({id:uid(),pid:p.id,name:n,dose:f.d.value.trim(),every:e,rem:r,log:[],ev:[]});ui.mf=false;await persist();render()}}},'Add medication')))}
+  a.append(h('div',{class:'row'},h('button',{class:'sec',on:{click:()=>{ui.mf=!ui.mf;render()}}},'+ Medication'),
+    h('button',{class:'link',on:{click:async()=>{if(confirm('Delete '+p.name+' and all their medication?')){for(const m of S.meds.filter(x=>x.pid===p.id))await clearEv(m);S.meds=S.meds.filter(x=>x.pid!==p.id);S.people=S.people.filter(x=>x!==p);await persist();render()}}}},'Delete person')));
+  refresh()}
+
+function signin(msg){$('#app').replaceChildren(h('div',{class:'center'},h('div',{class:'big',innerHTML:''}),h('h2',{},'Sign in to continue'),h('p',{class:'muted'},msg||'Your medication details are stored in your own Microsoft account.'),
+  CFG.clientId.startsWith('PASTE')?null:h('button',{on:{click:()=>pca.loginRedirect({scopes:SCOPES})}},'Sign in with Microsoft')));
+  const b=$('#app .big');b.innerHTML=LOGO;b.firstChild.setAttribute('style','width:160px;height:160px;border-radius:24px')}
+
+(async()=>{
+  $('#lg').innerHTML=LOGO;
+  if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
+  if(CFG.clientId.startsWith('PASTE'))return signin('Setup needed: add your Microsoft app client ID at the top of index.html.');
+  pca=new msal.PublicClientApplication({auth:{clientId:CFG.clientId,authority:'https://login.microsoftonline.com/'+CFG.tenant,redirectUri:location.origin+location.pathname},cache:{cacheLocation:'localStorage'}});
+  await pca.initialize();const r=await pca.handleRedirectPromise().catch(e=>{toast('Sign-in failed');return null});
+  acct=(r&&r.account)||pca.getAllAccounts()[0];
+  if(!acct)return signin();
+  pca.setActiveAccount(acct);
+  $('#so').append(h('button',{class:'ghost',on:{click:()=>pca.logoutRedirect({account:acct})}},'Sign out'));
+  try{await load()}catch(e){toast('Could not load your data')}
+  render();setInterval(refresh,30000);
+})();
+</script></body></html>
